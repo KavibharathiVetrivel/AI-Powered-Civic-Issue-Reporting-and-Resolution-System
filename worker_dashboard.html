@@ -1,0 +1,203 @@
+{% extends 'base.html' %}{% block title %}Worker Dashboard{% endblock %}{% block body %}
+<nav class="navbar"><a class="nav-brand" href="{{url_for('worker_dashboard')}}"><div class="logo-icon"><i class="fa fa-leaf"></i></div> Smart Panchayat</a><div class="nav-links"><span class="nav-badge green">{{user.name}}</span><a class="btn-logout" href="{{url_for('logout')}}">Logout</a></div></nav>
+<div class="page-wrap"><div class="page-header"><div><div class="page-title">Worker Dashboard</div><div class="page-sub">{{worker.department}} · Update your GPS to receive nearest-location assignments</div></div></div>
+<div class="card" style="margin-bottom:1.5rem"><div class="card-header"><i class="fa fa-location-dot"></i> Availability & Live Location</div>
+<form method="POST" action="{{url_for('worker_location')}}"><input type="hidden" id="wlat" name="lat" value="{{worker.lat or ''}}"><input type="hidden" id="wlng" name="lng" value="{{worker.lng or ''}}"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+<button type="button" class="btn btn-outline" onclick="getWorkerLocation(true)"><i class="fa fa-location-crosshairs"></i> Update GPS & Get Complaints</button>
+<label style="display:flex;align-items:center;gap:7px"><input type="checkbox" name="available" value="1" {% if worker.available %}checked{% endif %}> Available for new complaints</label>
+<button class="btn btn-primary btn-sm">Save Availability</button><span id="wstatus" style="color:var(--muted)">{% if worker.lat %}Last: {{worker.lat}}, {{worker.lng}}{% else %}GPS not updated{% endif %}</span></div>
+<div id="manualGpsBox" style="margin-top:.8rem;padding-top:.8rem;border-top:1px solid var(--border,#28384a);display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+  <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+    <span style="color:var(--muted);font-size:.85rem">If GPS keeps saying "Getting GPS location..." and never finishes, enter coordinates manually instead (e.g. from Google Maps &rarr; right-click &rarr; copy coordinates):</span>
+    <input type="number" step="0.0000001" id="manualLat" placeholder="Latitude e.g. 10.9601000" class="form-control" style="max-width:220px">
+    <input type="number" step="0.0000001" id="manualLng" placeholder="Longitude e.g. 78.0766000" class="form-control" style="max-width:220px">
+    <button type="button" class="btn btn-outline btn-sm" onclick="useManualLocation()"><i class="fa fa-map-pin"></i> Use These Coordinates</button>
+  </div>
+</div>
+</form></div>
+<div class="stats-grid"><div class="stat-card"><div class="stat-num">{{complaints|length}}</div><div class="stat-label">Assigned</div></div><div class="stat-card"><div class="stat-num">{{complaints|selectattr('status','equalto','Resolved')|list|length}}</div><div class="stat-label">Resolved</div></div></div>
+<div style="margin:.5rem 0 1.2rem;font-size:.82rem;color:var(--muted)">
+  <i class="fa fa-circle-info"></i>
+  System-wide right now: <b>{{diag_total_pending}}</b> complaint(s) Pending in total ·
+  <b>{{diag_same_dept_pending}}</b> of those are in your department (<b>{{worker.department}}</b>) ·
+  <b>{{diag_same_dept_with_gps}}</b> of those have usable GPS coordinates and are eligible to be auto-assigned to you.
+  {% if diag_same_dept_with_gps == 0 and diag_same_dept_pending > 0 %}<span style="color:#ff9800"> &mdash; those complaints are missing GPS, so they can never be auto-assigned until re-submitted with location.</span>{% endif %}
+  {% if diag_same_dept_pending == 0 and diag_total_pending > 0 %}<span style="color:#ff9800"> &mdash; the pending complaints belong to a different department than yours.</span>{% endif %}
+</div>
+<div class="card"><div class="card-header"><i class="fa fa-clipboard-check"></i> My Complaints</div>{% for c in complaints %}
+<div class="complaint-card {{'resolved' if c.status=='Resolved' else 'assigned'}}"><div class="complaint-meta"><code>{{c.complaint_id}}</code><span class="dept-tag">{{c.department}}</span><span class="badge {{'badge-green' if c.status=='Resolved' else 'badge-info'}}">{{c.status}}</span></div>
+<div class="complaint-desc">{{c.description}}</div><div style="color:var(--muted);font-size:.8rem">Citizen: {{c.citizen_name}} · {{c.citizen_phone}} · {{c.address or 'No address'}}</div>
+{% if c.lat %}<div style="margin-top:.5rem"><a href="https://maps.google.com/?q={{c.lat}},{{c.lng}}" target="_blank">Open issue location</a></div>{% endif %}
+{% if c.status!='Resolved' %}
+<form class="proof-form" data-cid="{{c.complaint_id}}" method="POST" action="{{url_for('resolve',cid=c.complaint_id)}}" enctype="multipart/form-data" style="margin-top:1rem">
+  <input type="hidden" name="image_source" value="">
+  <div class="camera-box proof-camera-box">
+    <video id="proofVideo-{{c.complaint_id}}" autoplay playsinline muted style="display:none"></video>
+    <canvas id="proofCanvas-{{c.complaint_id}}" style="display:none"></canvas>
+    <img id="proofPreview-{{c.complaint_id}}" alt="Proof photo" style="display:none">
+    <div id="proofPlaceholder-{{c.complaint_id}}" class="camera-placeholder"><i class="fa fa-camera"></i><div>Proof photo is mandatory</div><small>No gallery or file upload is allowed.</small></div>
+    <div class="camera-actions">
+      <button type="button" class="btn btn-outline btn-sm" id="proofStartBtn-{{c.complaint_id}}" onclick="startProofCamera('{{c.complaint_id}}')"><i class="fa fa-camera"></i> Open Camera</button>
+      <button type="button" class="btn btn-primary btn-sm" id="proofCaptureBtn-{{c.complaint_id}}" style="display:none" onclick="captureProofPhoto('{{c.complaint_id}}')"><i class="fa fa-camera-retro"></i> Capture Photo</button>
+      <button type="button" class="btn btn-outline btn-sm" id="proofRetakeBtn-{{c.complaint_id}}" style="display:none" onclick="retakeProofPhoto('{{c.complaint_id}}')"><i class="fa fa-rotate"></i> Retake</button>
+    </div>
+  </div>
+  <button type="submit" class="btn btn-primary btn-sm" id="resolveBtn-{{c.complaint_id}}" disabled style="margin-top:.6rem"><i class="fa fa-check"></i> Mark Resolved</button>
+</form>
+{% endif %}</div>
+{% else %}<div class="empty-state"><div class="empty-text">No complaints assigned.</div></div>{% endfor %}</div></div>
+{% endblock %}{% block scripts %}<script>
+function submitWorkerLocationForm(){
+  const cb=document.querySelector('input[name="available"]');
+  cb.checked=true;
+  cb.value='1';
+  document.querySelector('form[action*="worker_location"]').submit();
+}
+
+function useManualLocation(){
+  const lat=parseFloat(document.getElementById('manualLat').value);
+  const lng=parseFloat(document.getElementById('manualLng').value);
+  if(isNaN(lat)||isNaN(lng)){
+    alert('Please enter both a valid latitude and longitude before continuing.');
+    return;
+  }
+  if(lat<-90||lat>90||lng<-180||lng>180){
+    alert('Latitude must be between -90 and 90, and longitude between -180 and 180.');
+    return;
+  }
+  document.getElementById('wlat').value=lat.toFixed(7);
+  document.getElementById('wlng').value=lng.toFixed(7);
+  document.getElementById('wstatus').textContent='GPS ready (manual): '+lat.toFixed(5)+', '+lng.toFixed(5);
+  document.getElementById('wstatus').style.color='#00c896';
+  submitWorkerLocationForm();
+}
+
+function getWorkerLocation(autoSubmit=false){
+  const statusEl=document.getElementById('wstatus');
+  if(!navigator.geolocation){
+    statusEl.textContent='Geolocation is not supported by this browser.';
+    statusEl.style.color='#ff5252';
+    document.getElementById('manualGpsBox').style.display='flex';
+    if(!autoSubmit) alert('This browser does not support geolocation. Please enter your coordinates manually below.');
+    return;
+  }
+  statusEl.textContent='Getting GPS location...';
+  statusEl.style.color='var(--muted)';
+  navigator.geolocation.getCurrentPosition(p=>{
+    document.getElementById('wlat').value=p.coords.latitude.toFixed(7);
+    document.getElementById('wlng').value=p.coords.longitude.toFixed(7);
+    statusEl.textContent='GPS ready: '+p.coords.latitude.toFixed(5)+', '+p.coords.longitude.toFixed(5);
+    statusEl.style.color='#00c896';
+    if(autoSubmit) submitWorkerLocationForm();
+  }, err=>{
+    // GeolocationPositionError.code: 1=PERMISSION_DENIED, 2=POSITION_UNAVAILABLE, 3=TIMEOUT.
+    // Showing the exact reason (instead of a generic message) is what lets a
+    // worker actually fix it themselves, e.g. by turning on Windows Location
+    // Services, instead of clicking the button repeatedly with no feedback.
+    let reason;
+    if(err.code===1){
+      reason='Location permission denied. Click the padlock icon next to the address bar, allow Location for this site, then try again.';
+    } else if(err.code===2){
+      reason='Your device could not determine its position (device/OS location service may be turned off).';
+    } else if(err.code===3){
+      reason='Getting your location timed out. Please try again.';
+    } else {
+      reason='Could not get your location: '+(err.message||'unknown error');
+    }
+    statusEl.textContent=reason;
+    statusEl.style.color='#ff5252';
+    document.getElementById('manualGpsBox').style.display='flex';
+    if(!autoSubmit) alert(reason+'\n\nYou can also enter your coordinates manually using the box that just appeared below the buttons.');
+  },{enableHighAccuracy:true,timeout:15000,maximumAge:0});
+}
+
+// A worker who is already near a pending complaint's location must not have
+// to remember to press "Update GPS & Get Complaints" every time they log in.
+// The server-side auto-assign only fires when it already has a fresh lat/lng
+// for this worker (see worker_dashboard() / worker_location() in app.py), so
+// as soon as the dashboard loads (i.e. right after login) we silently ask the
+// browser for the current position and submit it, exactly like pressing the
+// button ourselves. If the citizen already submitted a matching complaint
+// nearby, the resulting POST to /worker/location claims it immediately.
+//
+// IMPORTANT: getWorkerLocation(true) submits a form, which reloads this exact
+// page. Without a guard, that reload would trigger this same listener again,
+// which would submit again, reload again, forever - an infinite refresh loop
+// that never lets the assignment result actually show. sessionStorage marks
+// "already auto-sent GPS this tab session" so it fires exactly once per login
+// (per browser tab), then stays quiet on later reloads/redirects. The manual
+// "Update GPS & Get Complaints" button still works any time after that.
+document.addEventListener('DOMContentLoaded', () => {
+  const AUTO_GPS_FLAG = 'sp_worker_auto_gps_sent';
+  if (navigator.geolocation && !sessionStorage.getItem(AUTO_GPS_FLAG)) {
+    sessionStorage.setItem(AUTO_GPS_FLAG, '1');
+    getWorkerLocation(true);
+  }
+});
+
+// ---- Camera-only proof photo (mirrors the citizen complaint camera flow:
+// no gallery/file picker, the browser camera is the only source). Each
+// complaint card gets its own independent camera instance, keyed by
+// complaint_id, since a worker can have several open complaints at once. ----
+const proofStreams = {};
+const proofBlobs = {};
+
+async function startProofCamera(cid){
+  try{
+    if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('camera unavailable');
+    const stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720}},audio:false});
+    proofStreams[cid]=stream;
+    const v=document.getElementById('proofVideo-'+cid);
+    v.srcObject=stream; v.style.display='block';
+    document.getElementById('proofPlaceholder-'+cid).style.display='none';
+    document.getElementById('proofPreview-'+cid).style.display='none';
+    document.getElementById('proofStartBtn-'+cid).style.display='none';
+    document.getElementById('proofCaptureBtn-'+cid).style.display='inline-flex';
+  }catch(e){
+    alert('Camera access is required. Please allow camera permission and use HTTPS or localhost.');
+  }
+}
+function captureProofPhoto(cid){
+  const v=document.getElementById('proofVideo-'+cid), c=document.getElementById('proofCanvas-'+cid);
+  c.width=v.videoWidth||1280; c.height=v.videoHeight||720;
+  c.getContext('2d').drawImage(v,0,0,c.width,c.height);
+  c.toBlob(blob=>{
+    proofBlobs[cid]=blob;
+    const img=document.getElementById('proofPreview-'+cid);
+    img.src=URL.createObjectURL(blob); img.style.display='block';
+    v.style.display='none'; stopProofCamera(cid);
+    document.getElementById('proofCaptureBtn-'+cid).style.display='none';
+    document.getElementById('proofRetakeBtn-'+cid).style.display='inline-flex';
+    document.getElementById('resolveBtn-'+cid).disabled=false;
+  },'image/jpeg',0.9);
+}
+function retakeProofPhoto(cid){
+  proofBlobs[cid]=null;
+  document.getElementById('resolveBtn-'+cid).disabled=true;
+  document.getElementById('proofPreview-'+cid).style.display='none';
+  document.getElementById('proofRetakeBtn-'+cid).style.display='none';
+  document.getElementById('proofPlaceholder-'+cid).style.display='block';
+  document.getElementById('proofStartBtn-'+cid).style.display='inline-flex';
+}
+function stopProofCamera(cid){
+  if(proofStreams[cid]){ proofStreams[cid].getTracks().forEach(t=>t.stop()); proofStreams[cid]=null; }
+}
+
+document.querySelectorAll('form.proof-form').forEach(form=>{
+  form.addEventListener('submit', function(e){
+    e.preventDefault();
+    const cid=this.dataset.cid;
+    const blob=proofBlobs[cid];
+    if(!blob){ alert('Proof photo is mandatory. Capture it using the camera.'); return; }
+    const btn=document.getElementById('resolveBtn-'+cid);
+    btn.disabled=true; btn.innerHTML='<i class="fa fa-spinner fa-spin"></i> Submitting...';
+    const fd=new FormData(this);
+    fd.set('image_source','camera');
+    fd.append('proof', blob, 'proof_'+cid+'.jpg');
+    fetch(this.action,{method:'POST',body:fd})
+      .then(res=>{ if(!res.ok) throw new Error('resolve failed'); window.location.reload(); })
+      .catch(()=>{ alert('Could not submit proof photo. Please try again.'); btn.disabled=false; btn.innerHTML='<i class="fa fa-check"></i> Mark Resolved'; });
+  });
+});
+window.addEventListener('beforeunload', ()=>{ Object.keys(proofStreams).forEach(stopProofCamera); });
+</script>{% endblock %}

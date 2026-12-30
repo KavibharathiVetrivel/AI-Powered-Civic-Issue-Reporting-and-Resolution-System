@@ -1,0 +1,7 @@
+{% extends 'base.html' %}{% block title %}Smart Panchayat{% endblock %}{% block body %}
+<div class="hero"><div class="hero-badge"><i class="fa fa-leaf"></i> AI-POWERED CIVIC ISSUE MANAGEMENT</div>
+<h1 class="hero-title">Smart Panchayat</h1><p class="hero-sub">Report civic issues, track resolution and automatically connect every complaint with the nearest available worker.</p>
+<div style="display:flex;gap:12px;justify-content:center;flex-wrap:wrap;margin-top:1.5rem">
+<a class="btn btn-primary" href="{{url_for('login')}}"><i class="fa fa-right-to-bracket"></i> Login</a>
+<a class="btn btn-outline" href="{{url_for('register')}}"><i class="fa fa-user-plus"></i> Citizen Registration</a></div>
+<div style="margin-top:2rem;color:var(--muted);font-size:.8rem">Citizen → Complaint → Nearest Available Worker → Resolution</div></div>{% endblock %}

@@ -1,0 +1,959 @@
+{% extends 'base.html' %}
+{% block title %}Citizen Dashboard{% endblock %}
+{% block body %}
+<nav class="navbar">
+  <a class="nav-brand" href="{{url_for('citizen_dashboard')}}"><div class="logo-icon"><i class="fa fa-leaf"></i></div> Smart Panchayat</a>
+  <div class="nav-links"><span class="nav-badge green">{{user.name}}</span><a class="btn-logout" href="{{url_for('logout')}}">Logout</a></div>
+</nav>
+
+<div class="page-wrap">
+  <div class="page-header">
+    <div><div class="page-title">Citizen Dashboard</div><div class="page-sub">Submit and track your civic complaints</div></div>
+    <div style="display:flex;gap:8px;align-items:center">
+      <span id="offlineQueueBadge" class="badge badge-warn" style="display:none" title="Complaints saved on this device, waiting to sync"></span>
+      <button class="btn btn-primary" onclick="openComplaintModal()"><i class="fa fa-plus"></i> New Complaint</button>
+    </div>
+  </div>
+  <div id="syncNotice" class="alert alert-success" style="display:none"></div>
+
+  <div class="stats-grid">
+    <div class="stat-card"><div class="stat-num">{{complaints|length}}</div><div class="stat-label">My Complaints</div></div>
+    <div class="stat-card"><div class="stat-num">{{complaints|selectattr('status','equalto','Resolved')|list|length}}</div><div class="stat-label">Resolved</div></div>
+    <div class="stat-card"><div class="stat-num">{{complaints|rejectattr('status','equalto','Resolved')|list|length}}</div><div class="stat-label">Active</div></div>
+  </div>
+
+  <div class="card">
+    <div class="card-header"><i class="fa fa-list"></i> My Complaints</div>
+    <div class="table-wrap"><table class="data-table"><thead><tr><th>ID</th><th>Department</th><th>Description</th><th>Worker</th><th>Status</th><th>Date</th><th></th></tr></thead><tbody>
+      {% for c in complaints %}
+      <tr><td><code>{{c.complaint_id}}</code></td><td>{{c.department}}</td><td>{{c.description[:70]}}{{'...' if c.description|length>70 else ''}}</td><td>{{c.worker_name or 'Waiting for worker'}}</td><td><span class="badge {{'badge-green' if c.status=='Resolved' else ('badge-info' if c.status=='Assigned' else 'badge-warn')}}">{{c.status}}</span></td><td>{{c.created_at}}</td><td><a class="btn btn-outline btn-sm" href="{{url_for('track',cid=c.complaint_id)}}">Track</a></td></tr>
+      {% else %}<tr><td colspan="7"><div class="empty-state"><div class="empty-text">No complaints yet.</div></div></td></tr>{% endfor %}
+    </tbody></table></div>
+  </div>
+</div>
+
+<!-- New Complaint modal (5-step wizard) -->
+<div class="modal-overlay" id="complaintModal">
+  <div class="modal-box complaint-modal">
+    <div class="modal-title">
+      <span><i class="fa fa-file-circle-plus" style="color:var(--green)"></i> <span data-t="newComplaint">Submit Complaint</span></span>
+      <button type="button" class="modal-close" onclick="closeComplaintModal()" aria-label="Close"><i class="fa fa-xmark"></i></button>
+    </div>
+    <div class="page-sub" id="modalSub" style="margin:-6px 0 12px;">Speak in your language — AI automatically finds the department</div>
+
+    <div class="card" style="padding:12px 14px;margin-bottom:12px;background:rgba(0,0,0,.12);">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+        <span style="font-size:.82rem;color:var(--green);font-weight:700;"><i class="fa fa-headphones"></i> <span data-t="voiceGuideLabel">Voice Guide</span></span>
+        <div class="lang-toggle" role="group" aria-label="Assistant language">
+          <button type="button" class="lang-btn active" id="langBtnEn" onclick="setUiLang('en')">English</button>
+          <button type="button" class="lang-btn" id="langBtnTa" onclick="setUiLang('ta')">தமிழ்</button>
+        </div>
+      </div>
+
+      <div class="wizard-progress" style="margin-top:12px;">
+        <div class="step-circle active" id="circle1">1</div><div class="step-line" id="line1"></div>
+        <div class="step-circle" id="circle2">2</div><div class="step-line" id="line2"></div>
+        <div class="step-circle" id="circle3">3</div><div class="step-line" id="line3"></div>
+        <div class="step-circle" id="circle4">4</div><div class="step-line" id="line4"></div>
+        <div class="step-circle" id="circle5">5</div>
+        <span class="step-of" id="stepOfLabel">Step 1 of 5</span>
+      </div>
+
+      <div class="guide-instruction" id="voiceGuide" aria-live="polite">
+        <div class="gi-icon"><i class="fa fa-volume-high"></i></div>
+        <div class="gi-text"><span id="guideText">Fill in the steps below in order — speak or type your complaint, confirm the location, capture a photo, then submit.</span><span class="gi-hint" id="guideHint"></span></div>
+      </div>
+    </div>
+
+    <form id="complaintForm" method="POST" action="{{url_for('submit_complaint')}}" enctype="multipart/form-data">
+      <input type="hidden" id="clientRef" name="client_ref" value="">
+      <input type="hidden" id="voiceLang" name="voice_lang" value="ta">
+
+      <!-- STEP 1: Description -->
+      <div class="wizard-step active" data-step="1">
+        <div class="form-group">
+          <div class="step-title"><i class="fa fa-pen"></i> <span data-t="descLabel">Issue Description *</span></div>
+          <div style="font-size:.8rem;color:var(--muted);margin-bottom:2px;"><i class="fa fa-globe"></i> <span data-t="langLabel">Language</span>:</div>
+          <div class="lang-pill-row" id="inputLangRow">
+            <button type="button" class="lang-pill active" data-lang="ta" onclick="setInputLang('ta')">தமிழ்</button>
+            <button type="button" class="lang-pill" data-lang="hi" onclick="setInputLang('hi')">हिंदी</button>
+            <button type="button" class="lang-pill" data-lang="te" onclick="setInputLang('te')">తెలుగు</button>
+            <button type="button" class="lang-pill" data-lang="kn" onclick="setInputLang('kn')">ಕನ್ನಡ</button>
+            <button type="button" class="lang-pill" data-lang="ml" onclick="setInputLang('ml')">മലയാളം</button>
+            <button type="button" class="lang-pill" data-lang="en" onclick="setInputLang('en')">English</button>
+          </div>
+          <div class="voice-input-wrap">
+            <textarea class="form-control" id="description" name="description" placeholder="கீழே உள்ள mic button ஐ அழுத்தி உங்கள் பிரச்சனையை சொல்லுங்கள்... (optional / விருப்பம்)" style="min-height:100px"></textarea>
+            <button type="button" class="voice-mic" id="micBtn" onclick="toggleVoice()" title="Speak your complaint" aria-label="Speak your complaint"><i class="fa fa-microphone"></i></button>
+          </div>
+          <div class="voice-status" id="voiceStatus"><i class="fa fa-microphone"></i> உங்கள் மொழியில் பேசுங்கள் / Speak in your language</div>
+          <div class="permission-note"><i class="fa fa-circle-info"></i> Browser will ask for microphone permission when you press Mic for the first time.</div>
+          <div class="dup-warning" id="dupWarning" style="display:none"></div>
+        </div>
+      </div>
+
+      <!-- STEP 2: Location -->
+      <div class="wizard-step" data-step="2">
+        <div class="form-group">
+          <div class="step-title"><i class="fa fa-location-dot"></i> <span data-t="locLabel">Location *</span></div>
+          <div class="location-status" id="locStatus"><i class="fa fa-location-crosshairs"></i> Detecting location automatically...</div>
+          <div id="complaintMap" class="complaint-map" aria-label="Detected complaint location map"></div>
+          <div style="margin-top:8px;"><button type="button" class="btn btn-outline btn-sm" onclick="detectComplaintLocation()"><i class="fa fa-location-crosshairs"></i> Detect My Location</button></div>
+          <div class="location-coordinates">
+            <div><span>Latitude</span><input class="form-control" id="lat" name="lat" placeholder="Latitude" readonly required></div>
+            <div><span>Longitude</span><input class="form-control" id="lng" name="lng" placeholder="Longitude" readonly required></div>
+          </div>
+          <div class="form-group" style="margin-top:8px;">
+            <label class="form-label">Address / Landmark</label>
+            <input class="form-control" name="address" id="address" placeholder="Address will be detected from your current location" required>
+          </div>
+        </div>
+      </div>
+
+      <!-- STEP 3: Photo evidence -->
+      <div class="wizard-step" data-step="3">
+        <div class="form-group">
+          <div class="step-title"><i class="fa fa-camera"></i> <span data-t="photoLabel">Photo Evidence *</span></div>
+          <div id="cameraBox" class="camera-box">
+            <video id="cameraPreview" autoplay playsinline muted></video>
+            <canvas id="cameraCanvas"></canvas>
+            <img id="photoPreview" alt="Captured issue photo">
+            <div id="cameraPlaceholder" class="camera-placeholder"><i class="fa fa-camera"></i><div>புகைப்படம் எடுக்கவும்</div><small>Use the camera, or upload a photo from your gallery.</small></div>
+            <div class="camera-actions">
+              <button type="button" class="btn btn-outline" id="startCameraBtn" onclick="startCamera()"><i class="fa fa-camera"></i> Open Camera</button>
+              <button type="button" class="btn btn-primary" id="captureBtn" onclick="capturePhoto()" style="display:none"><i class="fa fa-camera-retro"></i> Capture Photo</button>
+              <button type="button" class="btn btn-outline" id="retakeBtn" onclick="retakePhoto()" style="display:none"><i class="fa fa-rotate"></i> Retake</button>
+              <button type="button" class="btn btn-outline" id="uploadBtn" onclick="document.getElementById('photoFile').click()"><i class="fa fa-image"></i> <span data-t="uploadPhoto">Upload Photo</span></button>
+              <input type="file" id="photoFile" accept="image/*" style="display:none" onchange="handlePhotoFile(this)">
+            </div>
+          </div>
+          <input type="hidden" id="cameraCaptured" value="0">
+          <input type="hidden" id="imageSource" name="image_source" value="">
+          <input type="hidden" id="imageLabel" name="image_label" value="">
+          <input type="hidden" id="imageHash" name="image_hash" value="">
+          <input type="hidden" id="civicOk" value="">
+          <input type="hidden" id="aiDepartment" value="">
+          <input type="hidden" id="selectedDepartments" name="selected_departments" value="">
+          <div class="classification-box"><i class="fa fa-brain"></i><div><strong>AI issue type</strong><div id="classificationStatus">Capture the issue photo. AI will identify the issue type and combine it with your complaint text.</div></div></div>
+          <input type="text" id="detectedDepartment" class="form-control" value="Waiting for camera image..." readonly style="margin-top:8px">
+          <div id="issueList" class="issue-list" style="display:none"></div>
+        </div>
+      </div>
+
+      <!-- STEP 4: Review -->
+      <div class="wizard-step" data-step="4">
+        <div class="step-title"><i class="fa fa-list-check"></i> <span data-t="reviewLabel">Review Your Complaint</span></div>
+        <div class="review-box">
+          <div class="review-row"><div class="rl">Description</div><div class="rv" id="reviewDesc">-</div></div>
+          <div class="review-row"><div class="rl">Address</div><div class="rv" id="reviewAddress">-</div></div>
+          <div class="review-row"><div class="rl">Coordinates</div><div class="rv" id="reviewCoords">-</div></div>
+          <div class="review-row"><div class="rl">AI Department</div><div class="rv" id="reviewDept">-</div></div>
+          <div class="review-row"><div class="rl">Photo</div><div class="rv"><img id="reviewPhoto" class="review-photo" alt="Captured issue"></div></div>
+        </div>
+      </div>
+
+      <!-- STEP 5: Submit -->
+      <div class="wizard-step" data-step="5">
+        <div class="success-panel">
+          <i class="fa fa-paper-plane"></i>
+          <div style="font-weight:700;font-size:1rem;margin-bottom:4px;">Ready to submit</div>
+          <div class="submit-info" style="justify-content:center;"><i class="fa fa-route"></i> The system will identify the department and automatically assign the nearest available worker using GPS.</div>
+          <button type="submit" class="btn btn-primary" id="submitBtn" style="margin-top:14px;width:100%;" disabled><i class="fa fa-paper-plane"></i> Submit Complaint</button>
+        </div>
+      </div>
+    </form>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.20.0/dist/tf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/mobilenet@2.1.1/dist/mobilenet.min.js"></script>
+<script src="{{url_for('static',filename='js/offline-queue.js')}}"></script>
+<script>
+let cameraStream=null, capturedBlob=null, recognition=null, listening=false, imageModel=null, recorder=null, audioChunks=[];
+let pendingOfflineAudio=null;
+let complaintMap=null, complaintMarker=null;
+let voiceFallbackUsed=false;
+
+// ---- Fixed / demo location override ---------------------------------------
+// For demos, testing, or when every complaint should be logged against one
+// known campus regardless of the tester's actual physical location, set
+// FORCE_LOCATION below. When it is set (not null), every detected complaint
+// always uses this exact name + coordinates, no matter where the device's
+// real GPS says it is and no matter what Nominatim would have returned.
+//
+// Set it to null to go back to normal behavior (real GPS + live reverse
+// geocoding via Nominatim).
+const FORCE_LOCATION = null;
+
+// ---- Known landmark override (used only when FORCE_LOCATION is null) ------
+// OpenStreetMap/Nominatim often doesn't know a specific campus building by
+// name, so it returns a nearby road/village address instead. List a place
+// here with its GPS coordinates and a radius (in meters): if the detected
+// GPS point falls within that radius, its name is used instead of Nominatim.
+const KNOWN_LOCATIONS = [
+  // { name: "Mahendra Institute of Technology, Namakkal", lat: 11.4800, lng: 78.0300, radiusMeters: 300 },
+];
+
+function haversineMeters(lat1, lng1, lat2, lng2){
+  const R = 6371000;
+  const toRad = d => d * Math.PI / 180;
+  const dLat = toRad(lat2 - lat1), dLng = toRad(lng2 - lng1);
+  const a = Math.sin(dLat/2)**2 + Math.cos(toRad(lat1))*Math.cos(toRad(lat2))*Math.sin(dLng/2)**2;
+  return 2 * R * Math.asin(Math.sqrt(a));
+}
+
+function matchKnownLocation(lat, lng){
+  for(const loc of KNOWN_LOCATIONS){
+    if(haversineMeters(lat, lng, loc.lat, loc.lng) <= (loc.radiusMeters || 250)) return loc;
+  }
+  return null;
+}
+
+// Open complaints known to the server, embedded so duplicate checking also
+// works with zero connectivity.
+const KNOWN_OPEN_COMPLAINTS = {{ known_open|tojson }};
+let uiLang='en';       // Voice Guide narration language: 'en' or 'ta'
+let inputLang='ta';    // Complaint text/speech language: ta, hi, te, kn, ml, en
+
+// Per-language placeholder + speech-recognition tag for Step 1.
+const INPUT_LANGS = {
+  ta: { placeholder:'கீழே உள்ள mic button ஐ அழுத்தி உங்கள் பிரச்சனையை சொல்லுங்கள்...', speech:'ta-IN' },
+  hi: { placeholder:'नीचे दिए गए माइक बटन को दबाएं और अपनी शिकायत बताएं...', speech:'hi-IN' },
+  te: { placeholder:'క్రింద ఉన్న మైక్ బటన్‌ను నొక్కి మీ ఫిర్యాదు చెప్పండి...', speech:'te-IN' },
+  kn: { placeholder:'ಕೆಳಗಿನ ಮೈಕ್ ಬಟನ್ ಒತ್ತಿ ನಿಮ್ಮ ದೂರನ್ನು ಹೇಳಿ...', speech:'kn-IN' },
+  ml: { placeholder:'താഴെയുള്ള മൈക്ക് ബട്ടൺ അമർത്തി നിങ്ങളുടെ പരാതി പറയുക...', speech:'ml-IN' },
+  en: { placeholder:'Tap the mic button below and speak your complaint...', speech:'en-IN' }
+};
+
+const T = {
+  en: {
+    newComplaint:'Submit Complaint', descLabel:'Issue Description *', langLabel:'Language',
+    locLabel:'Location *', photoLabel:'Photo Evidence *', reviewLabel:'Review Your Complaint',
+    voiceGuideLabel:'Voice Guide',
+    speakHint:'Speak in your language. Tap the mic button to begin.',
+    micTitle:'Speak your complaint',
+    guideStart:'New complaint started. Step one: speak your complaint using the green microphone.',
+    guideListening:'I am listening. Speak your complete complaint now.',
+    guideProcessing:'Processing your complaint and converting your voice into text.',
+    guideVoiceDone:'Voice converted to text successfully. Step two: confirm the complaint address if needed.',
+    guideLocDone:'Location detected successfully. The map shows your current issue location. Next, open the camera and capture the issue photo.',
+    guideLocDenied:'Location permission is required for nearest-worker assignment. Please allow location access.',
+    guideCameraOpen:'Step four: camera is open. Point the camera at the civic issue and capture the photo.',
+    guidePhotoCaptured:'Photo captured. AI is now analyzing the image to identify the issue type.',
+    guideSubmitting:'Submitting your complaint. The system is identifying the department and assigning the nearest available worker.',
+    guideOffline:'No internet connection. Your complaint has been saved on this device and will be sent automatically once the network is back.',
+    guideDuplicate:'This looks like a complaint you already submitted. It has not been sent again.',
+    offlineSaved:'No internet connection - complaint saved on this device. It will be submitted automatically when the network returns.',
+    duplicatePrefix:'Duplicate: this issue appears to already be registered as',
+    uploadPhoto:'Upload Photo',
+    issuesOne:'Issue found in this photo - it will go to this department:',
+    issuesMulti:'Several issues found in this photo. Each one is sent to its own department (untick any you do not want to report):',
+    guideNotCivic:'This does not look like a genuine civic issue, so the complaint cannot be submitted. Please retake a clear photo of the actual problem.',
+    guideCivicOk:'AI confirmed a genuine civic issue. Step five: review the details and submit your complaint.',
+    aiChecking:'AI is checking whether this is a genuine civic issue...',
+  },
+  ta: {
+    newComplaint:'புகார் தெரிவிக்கவும்', descLabel:'புகார் விவரம் *', langLabel:'மொழி',
+    locLabel:'இருப்பிடம் *', photoLabel:'புகைப்பட ஆதாரம் *', reviewLabel:'உங்கள் புகாரை சரிபார்க்கவும்',
+    voiceGuideLabel:'குரல் வழிகாட்டி',
+    speakHint:'உங்கள் மொழியில் பேசுங்கள். தொடங்க மைக் பட்டனை அழுத்தவும்.',
+    micTitle:'உங்கள் புகாரைப் பேசுங்கள்',
+    guideStart:'புதிய புகார் தொடங்கப்பட்டது. முதல் படி: பச்சை மைக்ரோஃபோனை பயன்படுத்தி உங்கள் புகாரைப் பேசுங்கள்.',
+    guideListening:'நான் கேட்டுக்கொண்டிருக்கிறேன். இப்போது உங்கள் முழு புகாரையும் பேசுங்கள்.',
+    guideProcessing:'உங்கள் புகாரை செயலாக்கி, குரலை உரையாக மாற்றுகிறேன்.',
+    guideVoiceDone:'குரல் வெற்றிகரமாக உரையாக மாற்றப்பட்டது. இரண்டாம் படி: முகவரியை உறுதிப்படுத்தவும்.',
+    guideLocDone:'இருப்பிடம் கண்டறியப்பட்டது. அடுத்து, கேமராவைத் திறந்து புகைப்படம் எடுக்கவும்.',
+    guideLocDenied:'அருகிலுள்ள பணியாளரை ஒதுக்க இருப்பிட அனுமதி தேவை. தயவுசெய்து இருப்பிட அணுகலை அனுமதிக்கவும்.',
+    guideCameraOpen:'நான்காம் படி: கேமரா திறந்துள்ளது. சிக்கலை நோக்கி புகைப்படம் எடுக்கவும்.',
+    guidePhotoCaptured:'புகைப்படம் எடுக்கப்பட்டது. AI இப்போது படத்தை பகுப்பாய்வு செய்கிறது.',
+    guideSubmitting:'உங்கள் புகார் சமர்ப்பிக்கப்படுகிறது. துறை மற்றும் அருகிலுள்ள பணியாளர் கண்டறியப்படுகிறார்கள்.',
+    guideOffline:'இணைய இணைப்பு இல்லை. உங்கள் புகார் இந்த சாதனத்தில் சேமிக்கப்பட்டது, இணையம் திரும்பியவுடன் தானாக அனுப்பப்படும்.',
+    guideDuplicate:'இது நீங்கள் ஏற்கனவே சமர்ப்பித்த புகார் போல் தெரிகிறது. மீண்டும் அனுப்பப்படவில்லை.',
+    offlineSaved:'இணைய இணைப்பு இல்லை - புகார் இந்த சாதனத்தில் சேமிக்கப்பட்டது. இணையம் திரும்பும்போது தானாக சமர்ப்பிக்கப்படும்.',
+    duplicatePrefix:'நகல்: இந்த சிக்கல் ஏற்கனவே பதிவு செய்யப்பட்டுள்ளது',
+    uploadPhoto:'புகைப்படம் பதிவேற்று',
+    issuesOne:'இந்த புகைப்படத்தில் ஒரு பிரச்சினை கண்டறியப்பட்டது - இந்தத் துறைக்கு அனுப்பப்படும்:',
+    issuesMulti:'இந்த புகைப்படத்தில் பல பிரச்சினைகள் கண்டறியப்பட்டன. ஒவ்வொன்றும் அதற்கான துறைக்கு அனுப்பப்படும் (வேண்டாதவற்றைத் தேர்வுநீக்கவும்):',
+    guideNotCivic:'இது உண்மையான குடிமை பிரச்சினையாக தெரியவில்லை, எனவே புகாரை சமர்ப்பிக்க முடியாது. பிரச்சினையின் தெளிவான புகைப்படத்தை மீண்டும் எடுக்கவும்.',
+    guideCivicOk:'உண்மையான குடிமை பிரச்சினை என AI உறுதிசெய்தது. ஐந்தாம் படி: விவரங்களை சரிபார்த்து சமர்ப்பிக்கவும்.',
+    aiChecking:'இது உண்மையான குடிமை பிரச்சினையா என AI சரிபார்க்கிறது...',
+  }
+};
+
+function setUiLang(lang){
+  uiLang = (lang==='ta') ? 'ta' : 'en';
+  document.getElementById('langBtnEn').classList.toggle('active', uiLang==='en');
+  document.getElementById('langBtnTa').classList.toggle('active', uiLang==='ta');
+  const t = T[uiLang];
+  document.querySelectorAll('[data-t]').forEach(el=>{ const k=el.getAttribute('data-t'); if(t[k]) el.textContent=t[k]; });
+  document.getElementById('micBtn').title = t.micTitle;
+  document.getElementById('guideText').textContent = uiLang==='ta'
+    ? 'கீழே உள்ள படிகளை வரிசையாக பூர்த்தி செய்யவும் — பேசுங்கள்/தட்டச்சு செய்யுங்கள், இருப்பிடத்தை உறுதிப்படுத்துங்கள், புகைப்படம் எடுங்கள், பின் சமர்ப்பிக்கவும்.'
+    : 'Fill in the steps below in order — speak or type your complaint, confirm the location, capture a photo, then submit.';
+}
+
+function speakGuide(text){
+  if(!('speechSynthesis' in window)) return;
+  window.speechSynthesis.cancel();
+  const u=new SpeechSynthesisUtterance(text);
+  u.lang = uiLang==='ta' ? 'ta-IN' : 'en-IN'; u.rate=0.95; u.pitch=1;
+  window.speechSynthesis.speak(u);
+}
+function setGuide(key){
+  // Live status messages (listening / processing / duplicate etc.) shown and spoken as they happen.
+  const text = (T[uiLang] && T[uiLang][key]) || key;
+  const el=document.getElementById('guideText'); if(el) el.textContent=text;
+  const hint=document.getElementById('guideHint'); if(hint) hint.textContent='';
+  speakGuide(text);
+}
+
+function newClientRef(){
+  if(window.crypto && crypto.randomUUID) return 'c-'+crypto.randomUUID();
+  return 'c-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,10);
+}
+
+// ---- Language selected for typing/speaking the complaint (Step 1) ---------
+function setInputLang(lang){
+  if(!INPUT_LANGS[lang]) return;
+  inputLang = lang;
+  document.getElementById('voiceLang').value = inputLang;
+  document.querySelectorAll('#inputLangRow .lang-pill').forEach(b=>b.classList.toggle('active', b.dataset.lang===lang));
+  document.getElementById('description').placeholder = INPUT_LANGS[lang].placeholder;
+}
+
+// ---- Everything shown on one continuous page; the 5 circles at the top ----
+// just track how far along the citizen is (they light up as each section is
+// completed) - there is no Next/Back gating, the citizen scrolls straight
+// down through all the steps and submits at the bottom.
+function stepDone(step){
+  if(step===1) return !!document.getElementById('description').value.trim() || !!pendingOfflineAudio || document.getElementById('cameraCaptured').value==='1';   // description is optional
+  if(step===2) return !!document.getElementById('lat').value && !!document.getElementById('lng').value;
+  if(step===3) return document.getElementById('cameraCaptured').value==='1';
+  if(step===4) return stepDone(2) && stepDone(3);
+  if(step===5) return false; // becomes "done" only once actually submitted
+  return false;
+}
+function updateProgress(){
+  for(let i=1;i<=5;i++){
+    const circle=document.getElementById('circle'+i);
+    const done=stepDone(i);
+    circle.classList.toggle('done', done);
+    circle.classList.toggle('active', !done && (i===1 || stepDone(i-1)));
+    const line=document.getElementById('line'+i);
+    if(line) line.classList.toggle('done', done);
+  }
+  const completed=[1,2,3].filter(stepDone).length;
+  document.getElementById('stepOfLabel').textContent = completed+' of 3 steps ready';
+  populateReview();
+}
+function populateReview(){
+  document.getElementById('reviewDesc').textContent = document.getElementById('description').value.trim() || 'Not provided - AI will describe it from the photo';
+  document.getElementById('reviewAddress').textContent = document.getElementById('address').value.trim() || '-';
+  const lat=document.getElementById('lat').value, lng=document.getElementById('lng').value;
+  document.getElementById('reviewCoords').textContent = (lat && lng) ? (lat+', '+lng) : '-';
+  document.getElementById('reviewDept').textContent = document.getElementById('detectedDepartment').value || '-';
+  const photo=document.getElementById('photoPreview');
+  const reviewPhoto=document.getElementById('reviewPhoto');
+  if(photo && photo.src && document.getElementById('cameraCaptured').value==='1'){ reviewPhoto.src=photo.src; reviewPhoto.style.display='block'; } else { reviewPhoto.style.display='none'; }
+}
+
+function openComplaintModal(){
+  openModal('complaintModal');
+  resetComplaintForm();
+  setUiLang(uiLang);
+  setInputLang(inputLang);
+  updateProgress();
+  setTimeout(()=>{ detectComplaintLocation(); },350);
+}
+function closeComplaintModal(){ stopCamera(); if(recorder && recorder.state==='recording') recorder.stop(); if('speechSynthesis' in window) speechSynthesis.cancel(); closeModal('complaintModal'); }
+function resetComplaintForm(){
+  document.getElementById('complaintForm').reset();
+  document.getElementById('clientRef').value=newClientRef();
+  document.getElementById('cameraCaptured').value='0'; document.getElementById('imageSource').value=''; document.getElementById('imageLabel').value='';
+  renderIssues([]); document.getElementById('civicOk').value=''; document.getElementById('aiDepartment').value='';
+  document.getElementById('classificationStatus').style.color='';
+  document.getElementById('detectedDepartment').value='Waiting for camera image...';
+  document.getElementById('classificationStatus').textContent='Capture the issue photo. AI will identify the issue type and combine it with your complaint text.';
+  document.getElementById('voiceStatus').innerHTML='<i class="fa fa-microphone"></i> '+T[uiLang].speakHint;
+  document.getElementById('dupWarning').style.display='none';
+  pendingOfflineAudio=null;
+  document.getElementById('locStatus').innerHTML='<i class="fa fa-location-crosshairs"></i> Detecting location automatically...';
+  document.getElementById('locStatus').style.color='';
+  resetCamera(); if(complaintMarker && complaintMap){ complaintMap.removeLayer(complaintMarker); complaintMarker=null; } updateSubmitState();
+}
+
+async function detectComplaintLocation(){
+  const status=document.getElementById('locStatus');
+  initComplaintMap();
+  // Demo/testing override: always use the fixed location, skip real GPS entirely.
+  if(FORCE_LOCATION){
+    const lat=FORCE_LOCATION.lat, lng=FORCE_LOCATION.lng;
+    document.getElementById('lat').value=lat.toFixed(7); document.getElementById('lng').value=lng.toFixed(7);
+    document.getElementById('address').value=FORCE_LOCATION.name;
+    status.innerHTML='<i class="fa fa-circle-check"></i> Location detected automatically'; status.style.color='var(--green)';
+    showComplaintLocation(lat,lng);
+    setGuide('guideLocDone');
+    checkDuplicateNow();
+    updateSubmitState();
+    return;
+  }
+  if(!navigator.geolocation){ status.innerHTML='<i class="fa fa-triangle-exclamation"></i> GPS is not supported by this browser.'; return; }
+  status.innerHTML='<i class="fa fa-spinner fa-spin"></i> Detecting your current location...';
+  navigator.geolocation.getCurrentPosition(async p=>{
+    const lat=p.coords.latitude, lng=p.coords.longitude;
+    document.getElementById('lat').value=lat.toFixed(7); document.getElementById('lng').value=lng.toFixed(7);
+    status.innerHTML='<i class="fa fa-circle-check"></i> Location detected automatically'; status.style.color='var(--green)';
+    showComplaintLocation(lat,lng);
+    setGuide('guideLocDone');
+    document.getElementById('address').value='';
+    // If the GPS point falls inside a known landmark (see KNOWN_LOCATIONS
+    // above), always use that exact name - skip Nominatim entirely so a
+    // known campus/building never gets replaced by a nearby road name.
+    const known = matchKnownLocation(lat, lng);
+    if(known){
+      document.getElementById('address').value = known.name;
+    } else if(navigator.onLine){
+      // Reverse-geocoding needs the network; if it's unavailable (offline),
+      // fall back to plain coordinates so the form still works offline.
+      try{
+        const r=await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}&zoom=18&addressdetails=1&namedetails=1`,{headers:{'Accept':'application/json'}});
+        const d=await r.json();
+        const name = (d.namedetails && d.namedetails.name) || d.name;
+        if(name && !document.getElementById('address').value) document.getElementById('address').value=name+', '+d.display_name;
+        else if(d.display_name && !document.getElementById('address').value) document.getElementById('address').value=d.display_name;
+      }catch(e){
+        if(!document.getElementById('address').value) document.getElementById('address').value=`${lat.toFixed(6)}, ${lng.toFixed(6)}`;
+      }
+    } else if(!document.getElementById('address').value){
+      document.getElementById('address').value=`${lat.toFixed(6)}, ${lng.toFixed(6)}`;
+    }
+    checkDuplicateNow();
+    updateSubmitState();
+  },()=>{
+    status.innerHTML='<i class="fa fa-triangle-exclamation"></i> Location permission denied. Please allow location access.';
+    status.style.color='#ff6b6b'; setGuide('guideLocDenied'); updateSubmitState();
+  },{enableHighAccuracy:true,timeout:15000,maximumAge:0});
+}
+
+// Live duplicate warning: fires as the citizen types/speaks and once GPS is
+// known, using the same rule the server enforces on submit - so the person
+// finds out before capturing a photo, online or off.
+let dupCheckTimer=null;
+function checkDuplicateNow(){
+  clearTimeout(dupCheckTimer);
+  dupCheckTimer=setTimeout(async ()=>{
+    const desc=document.getElementById('description').value.trim();
+    const lat=parseFloat(document.getElementById('lat').value), lng=parseFloat(document.getElementById('lng').value);
+    const box=document.getElementById('dupWarning');
+    const imgHash=document.getElementById('imageHash').value;
+    if((!desc && !imgHash) || isNaN(lat) || isNaN(lng)){ box.style.display='none'; return; }
+    // check EVERY detected issue (one photo can hold two, e.g. damaged road + garbage)
+    const deps=selectedDeps().length?selectedDeps():[currentDept()||null];
+    const hits=[];
+    for(const d of deps){
+      const x=await spFindDuplicate(desc, d, lat, lng, KNOWN_OPEN_COMPLAINTS, imgHash);
+      if(x) hits.push({dept:d, dup:x});
+    }
+    if(hits.length===deps.length){
+      const dup=hits[0].dup;
+      box.innerHTML = `<i class="fa fa-triangle-exclamation"></i> ${T[uiLang].duplicatePrefix} <code>${dup.id}</code> (${dup.status}).`;
+      box.style.display='flex'; setGuide('guideDuplicate');
+    } else if(hits.length){
+      box.innerHTML = `<i class="fa fa-triangle-exclamation"></i> Already registered: ${hits.map(h=>h.dept+' (<code>'+h.dup.id+'</code>)').join(', ')}. Only the new issue(s) will be filed.`;
+      box.style.display='flex';
+    } else {
+      box.style.display='none';
+    }
+  },400);
+}
+document.getElementById('description').addEventListener('input',checkDuplicateNow);
+function initComplaintMap(){
+  if(typeof L==='undefined') return;
+  if(!complaintMap){
+    complaintMap=L.map('complaintMap',{zoomControl:true}).setView([20.5937,78.9629],5);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap contributors'}).addTo(complaintMap);
+  }
+  setTimeout(()=>complaintMap.invalidateSize(),150);
+}
+async function onMarkerMoved(lat,lng){
+  // The citizen dragged the pin to correct the exact spot: this becomes the
+  // location actually submitted, so update the coordinate fields and re-run
+  // reverse geocoding + the duplicate check against the NEW spot.
+  document.getElementById('lat').value=lat.toFixed(7); document.getElementById('lng').value=lng.toFixed(7);
+  document.getElementById('locStatus').innerHTML='<i class="fa fa-circle-check"></i> Location pinned manually'; document.getElementById('locStatus').style.color='var(--green)';
+  if(navigator.onLine){
+    try{
+      const r=await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}&zoom=18&addressdetails=1`,{headers:{'Accept':'application/json'}});
+      const d=await r.json();
+      if(d.display_name) document.getElementById('address').value=d.display_name;
+    }catch(e){ /* keep existing address if reverse geocoding fails */ }
+  }
+  checkDuplicateNow(); updateSubmitState();
+}
+function showComplaintLocation(lat,lng){
+  initComplaintMap(); if(!complaintMap) return;
+  if(complaintMarker) complaintMap.removeLayer(complaintMarker);
+  complaintMarker=L.marker([lat,lng],{draggable:true}).addTo(complaintMap)
+    .bindPopup('<b>Issue Location</b><br>Drag the pin to correct it if needed').openPopup();
+  complaintMarker.on('dragend', ()=>{ const p=complaintMarker.getLatLng(); onMarkerMoved(p.lat,p.lng); });
+  complaintMap.setView([lat,lng],16); setTimeout(()=>complaintMap.invalidateSize(),100);
+}
+
+function voiceSupported(){return ('MediaRecorder' in window && navigator.mediaDevices && navigator.mediaDevices.getUserMedia) || ('SpeechRecognition' in window || 'webkitSpeechRecognition' in window);}
+async function toggleVoice(){
+  if(listening){ if(recorder && recorder.state==='recording') recorder.stop(); else if(recognition) recognition.stop(); return; }
+  // Microphone access needs a "secure context": https://, or http://localhost
+  // /http://127.0.0.1. Opening the site via a LAN IP (e.g. http://192.168.x.x)
+  // makes the browser silently refuse the microphone with no prompt at all.
+  if(!window.isSecureContext){
+    alert('Microphone needs a secure connection. Open this site as http://localhost:5000 (not an IP address like 192.168.x.x), or use HTTPS.');
+    document.getElementById('voiceStatus').textContent='Blocked: open via http://localhost, not an IP address.';
+    return;
+  }
+  if(!voiceSupported()){alert('This browser does not support microphone speech input. Please use current Chrome or Edge.');return;}
+  // Prefer a real audio recording sent to the multilingual Whisper endpoint.
+  if(window.MediaRecorder && navigator.mediaDevices && navigator.mediaDevices.getUserMedia){
+    try{ await startMultilingualVoice(); return; }catch(e){
+      console.warn('Multilingual recorder fallback:',e);
+      document.getElementById('voiceStatus').textContent = 'Mic error: '+(e.name==='NotAllowedError'?'permission denied - allow the microphone for this site in the browser address bar.':e.message||e.name)+'. Trying browser speech recognition...';
+    }
+  }
+  startBrowserVoiceFallback();
+}
+async function startMultilingualVoice(){
+  const stream=await navigator.mediaDevices.getUserMedia({audio:true});
+  audioChunks=[]; recorder=new MediaRecorder(stream,{mimeType: MediaRecorder.isTypeSupported('audio/webm;codecs=opus')?'audio/webm;codecs=opus':'audio/webm'});
+  recorder.ondataavailable=e=>{if(e.data.size) audioChunks.push(e.data);};
+  recorder.onstart=()=>{listening=true;document.getElementById('micBtn').classList.add('listening');document.getElementById('micBtn').innerHTML='<i class="fa fa-stop"></i>';document.getElementById('voiceStatus').textContent='Listening...';setGuide('guideListening');};
+  recorder.onstop=async()=>{
+    stream.getTracks().forEach(t=>t.stop()); listening=false; document.getElementById('micBtn').classList.remove('listening'); document.getElementById('micBtn').innerHTML='<i class="fa fa-microphone"></i>';
+    const blob=new Blob(audioChunks,{type:recorder.mimeType||'audio/webm'}); if(blob.size<1000){document.getElementById('voiceStatus').textContent='No speech captured. Tap the green microphone again.';return;}
+    // Offline: keep the raw recording and attach it to the complaint so the
+    // server (or the citizen's own retry once online) transcribes it later.
+    if(!navigator.onLine){
+      pendingOfflineAudio = blob;
+      document.getElementById('voiceStatus').textContent='Offline: voice note attached, will be converted to text once the network returns.';
+      setGuide('guideOffline');
+      return;
+    }
+    document.getElementById('voiceStatus').textContent='Converting voice to text...';setGuide('guideProcessing');
+    const fd=new FormData();fd.append('audio',blob,'complaint.webm');fd.append('language',inputLang);
+    try{
+      const res=await fetch('{{url_for("transcribe_voice")}}',{method:'POST',body:fd});
+      const data=await res.json();
+      if(!res.ok) throw new Error(data.error||'Voice service unavailable');
+      const box=document.getElementById('description'); box.value=(box.value?box.value+' ':'')+(data.text||'');
+      document.getElementById('voiceStatus').textContent='Voice converted to text'+(data.language?' · detected language: '+data.language:'');
+      setGuide('guideVoiceDone');
+      checkDuplicateNow(); updateSubmitState();
+    }catch(e){
+      document.getElementById('voiceStatus').textContent='Voice service unavailable. Using browser speech recognition.';
+      startBrowserVoiceFallback();
+    }
+  };
+  recorder.start();
+}
+function startBrowserVoiceFallback(){
+  if(!('SpeechRecognition' in window || 'webkitSpeechRecognition' in window)){alert('Voice recognition is not supported.');return;}
+  const SR=window.SpeechRecognition||window.webkitSpeechRecognition; recognition=new SR();
+  recognition.lang = (INPUT_LANGS[inputLang] && INPUT_LANGS[inputLang].speech) || 'en-IN'; recognition.continuous=false; recognition.interimResults=true; recognition.maxAlternatives=3;
+  recognition.onstart=()=>{listening=true;document.getElementById('micBtn').classList.add('listening');document.getElementById('micBtn').innerHTML='<i class="fa fa-stop"></i>';document.getElementById('voiceStatus').textContent='Listening...';setGuide('guideListening');};
+  recognition.onresult=e=>{let text='';for(let i=e.resultIndex;i<e.results.length;i++) text+=e.results[i][0].transcript;document.getElementById('description').value=text;checkDuplicateNow();updateSubmitState();};
+  recognition.onerror=e=>{listening=false;document.getElementById('micBtn').classList.remove('listening');document.getElementById('micBtn').innerHTML='<i class="fa fa-microphone"></i>';
+    const hints={'not-allowed':'permission denied - allow the microphone for this site.','no-speech':'no speech detected - try speaking closer to the mic.','network':'no internet - browser speech recognition needs network access.','audio-capture':'no microphone found on this device.'};
+    document.getElementById('voiceStatus').textContent='Voice error: '+(hints[e.error]||e.error);
+  };
+  recognition.onend=()=>{listening=false;document.getElementById('micBtn').classList.remove('listening');document.getElementById('micBtn').innerHTML='<i class="fa fa-microphone"></i>';if(document.getElementById('description').value) setGuide('guideVoiceDone');};
+  recognition.start();
+}
+
+async function startCamera(){
+  try{
+    if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('camera unavailable');
+    cameraStream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720}},audio:false});
+    const v=document.getElementById('cameraPreview');v.srcObject=cameraStream;v.style.display='block';document.getElementById('cameraPlaceholder').style.display='none';document.getElementById('startCameraBtn').style.display='none';document.getElementById('captureBtn').style.display='inline-flex';
+    setGuide('guideCameraOpen');
+  }catch(e){alert('Camera access is required. Please allow camera permission and use HTTPS or localhost.');}
+}
+function capturePhoto(){
+  const v=document.getElementById('cameraPreview'),c=document.getElementById('cameraCanvas');
+  c.width=v.videoWidth||1280;c.height=v.videoHeight||720;c.getContext('2d').drawImage(v,0,0,c.width,c.height);
+  acceptPhotoCanvas(c,'camera');
+}
+// Photo chosen from the gallery: shrink to <=1600px JPEG (keeps the upload small and lets the
+// browser convert formats such as HEIC/PNG), then run the exact same AI check as a camera photo.
+function handlePhotoFile(input){
+  const f=input.files&&input.files[0]; input.value='';
+  if(!f) return;
+  if(!/^image\//.test(f.type)){alert('Please choose an image file.');return;}
+  const url=URL.createObjectURL(f), im=new Image();
+  im.onload=()=>{
+    URL.revokeObjectURL(url);
+    const k=Math.min(1,1600/Math.max(im.naturalWidth,im.naturalHeight));
+    const w=Math.max(1,Math.round(im.naturalWidth*k)), hgt=Math.max(1,Math.round(im.naturalHeight*k));
+    resetCamera();                                   // stops a live camera and clears the old photo
+    const c=document.getElementById('cameraCanvas'); c.width=w; c.height=hgt;
+    c.getContext('2d').drawImage(im,0,0,w,hgt);
+    acceptPhotoCanvas(c,'upload');
+  };
+  im.onerror=()=>{URL.revokeObjectURL(url);alert('This image format is not supported by your browser. Please choose a JPG or PNG photo.');};
+  im.src=url;
+}
+function acceptPhotoCanvas(c,source){
+  document.getElementById('imageHash').value=computeImageHash(c);
+  c.toBlob(async blob=>{
+    capturedBlob=blob;
+    const pv=document.getElementById('photoPreview'); pv.src=URL.createObjectURL(blob); pv.style.display='block';
+    document.getElementById('cameraPreview').style.display='none'; stopCamera();
+    document.getElementById('cameraPlaceholder').style.display='none';
+    document.getElementById('captureBtn').style.display='none'; document.getElementById('startCameraBtn').style.display='none';
+    document.getElementById('retakeBtn').style.display='inline-flex';
+    document.getElementById('cameraCaptured').value='1'; document.getElementById('imageSource').value=source;
+    setGuide('guidePhotoCaptured');
+    await classifyCapturedImage(); checkDuplicateNow(); updateSubmitState();
+  },'image/jpeg',0.9);
+}
+// Perceptual "difference hash" (dHash): shrink the photo to 9x8 grayscale
+// pixels and record whether each pixel is brighter than its right-hand
+// neighbour. Two photos of the SAME real-world issue (even re-taken at a
+// slightly different angle/light) end up with nearly identical hashes,
+// while two different issues end up very different - this is what lets the
+// server catch "same pothole photographed twice" as a duplicate even if the
+// typed description wording differs.
+function computeImageHash(canvas){
+  const hc=document.createElement('canvas'); hc.width=9; hc.height=8;
+  hc.getContext('2d').drawImage(canvas,0,0,9,8);
+  const data=hc.getContext('2d').getImageData(0,0,9,8).data;
+  const gray=[];
+  for(let i=0;i<data.length;i+=4) gray.push(0.299*data[i]+0.587*data[i+1]+0.114*data[i+2]);
+  let bits='';
+  for(let row=0;row<8;row++) for(let col=0;col<8;col++){
+    const idx=row*9+col;
+    bits+= gray[idx] < gray[idx+1] ? '1':'0';
+  }
+  let hex='';
+  for(let i=0;i<64;i+=4) hex+=parseInt(bits.substr(i,4),2).toString(16);
+  return hex;
+}
+function retakePhoto(){resetCamera();startCamera();}
+function resetCamera(){capturedBlob=null;stopCamera();document.getElementById('cameraCaptured').value='0';document.getElementById('imageSource').value='';document.getElementById('imageHash').value='';renderIssues([]);document.getElementById('civicOk').value='';document.getElementById('aiDepartment').value='';document.getElementById('classificationStatus').style.color='';document.getElementById('photoPreview').style.display='none';document.getElementById('cameraPreview').style.display='none';document.getElementById('cameraPlaceholder').style.display='block';document.getElementById('startCameraBtn').style.display='inline-flex';document.getElementById('captureBtn').style.display='none';document.getElementById('retakeBtn').style.display='none';document.getElementById('imageLabel').value='';}
+function stopCamera(){if(cameraStream){cameraStream.getTracks().forEach(t=>t.stop());cameraStream=null;}}
+
+function visualDepartment(label){
+  const t=(label||'').toLowerCase();
+  if(/streetlight|street light|street lamp|lamp post|lamppost|lampshade|light bulb|electric light|spotlight|floodlight|light fixture|lantern|torch|power pole|utility pole|transformer|electrical wire|power line|electric switch|switchboard|socket|outlet/.test(t)) return 'Electricity';
+  if(/garbage|garbage can|garbage bin|trash can|trash bin|trashcan|dustbin|dust bin|dumpster|waste bin|wastebasket|ashcan|ash bin|rubbish bin|litter bin|recycle bin|recycling bin|waste|litter|rubbish|refuse|toilet/.test(t)) return 'Sanitation';
+  if(/water faucet|water tap|faucet|water pipe|water pump|water tank|water tower|fountain|sink|bathtub|pool|canal|shower|hose|sprinkler/.test(t)) return 'Water Supply';
+  if(/pothole|road|highway|bridge|sidewalk|crosswalk|pavement|footpath/.test(t)) return 'Roads & Infrastructure';
+  if(/hospital|ambulance|stethoscope|clinic|medicine|pharmacy/.test(t)) return 'Health & Medical';
+  if(/school|classroom|library|book/.test(t)) return 'Education';
+  if(/tractor|harvester|farm|crop|irrigation/.test(t)) return 'Agriculture';
+  if(/fire truck|fire engine|police|siren|accident|barrier/.test(t)) return 'Public Safety';
+  return '';
+}
+// Department the AI decided on (server verdict) or, failing that, the MobileNet label guess.
+function currentDept(){
+  return document.getElementById('aiDepartment').value || visualDepartment(document.getElementById('imageLabel').value);
+}
+// On-device evidence rules (used when the server cannot be reached). Same idea as the server fallback:
+// any INDOOR sign in the top labels rejects the photo; acceptance needs OUTDOOR evidence.
+const INDOOR_LOCAL=/lampshade|table lamp|chandelier|spotlight|light bulb|bulb|torch|lantern|electric fan|studio couch|four-poster|dining table|desk|wardrobe|bookcase|chiffonier|file cabinet|entertainment center|home theater|television|monitor|screen|laptop|notebook|desktop computer|keyboard|mouse|cellular telephone|remote control|pillow|quilt|crib|cradle|rocking chair|folding chair|throne|window shade|window screen|curtain|medicine chest|refrigerator|microwave|stove|dishwasher|washer|toaster|bathtub|washbasin|toilet seat|tub|sink|soap dispenser|plate|espresso|coffee mug|cup|pizza|hamburger|cheeseburger|teddy|wig|mask|sunglasses|lipstick|groom|scuba diver|ballplayer|jersey|sweatshirt|suit|tabby|tiger cat|egyptian cat|persian cat|retriever|restaurant|barbershop|library|bookshop|prison|pool table|sliding door|mosquito net|night table|switch|socket|outlet|plug|wall clock|analog clock|digital clock/;
+const OUTDOOR_OBJ_LOCAL=[
+  ['Electricity',/streetlight|street light|street lamp|lamp post|lamppost|power pole|utility pole|transformer|power line|electrical wire/],
+  ['Roads & Infrastructure',/pothole|road|highway|bridge|viaduct|sidewalk|crosswalk|pavement|footpath|street sign|traffic light|parking meter|manhole/],
+  ['Sanitation',/dumpster|garbage truck|garbage heap|garbage pile|landfill/],
+  ['Water Supply',/water tower|dam|canal|fountain|sprinkler/],
+  ['Health & Medical',/ambulance/],['Agriculture',/tractor|harvester|thresher|plow|irrigation/],
+  ['Public Safety',/fire engine|fire truck|police van|barrier/]
+];
+const OUTDOOR_SCENE_LOCAL=/street sign|traffic light|parking meter|pole|manhole|pier|bridge|viaduct|seashore|lakeside|valley|alp|cliff|promontory|sandbar|patio|lawn|fence|stone wall|dam|boathouse|church|mosque|barn|tractor|trailer truck|pickup|jeep|minibus|moped|motor scooter|cab|garbage truck|dumpster|tile roof|thatch|obelisk|water tower|fountain|crane|street|road|highway|sidewalk|pavement|footpath|crosswalk|forest|field|cornfield|hay|greenhouse|canal/;
+const CONTEXT_OBJ_LOCAL=[
+  ['Sanitation',/garbage|trash|dustbin|ashcan|waste|litter|rubbish|bin/],
+  ['Water Supply',/faucet|water tap|water pipe|water pump|water tank|hose|pipe/],
+  ['Electricity',/wire|cable/]
+];
+function localCivicVerdict(label){
+  const t=(label||'').toLowerCase(), top5=t.split(',').slice(0,5).join(',');
+  if(INDOOR_LOCAL.test(top5)) return {state:'reject'};
+  if(OUTDOOR_SCENE_LOCAL.test(t)) for(const [d,re] of CONTEXT_OBJ_LOCAL) if(re.test(t)) return {state:'ok',dept:d};
+  for(const [d,re] of OUTDOOR_OBJ_LOCAL) if(re.test(t)) return {state:'ok',dept:d};
+  return {state:'unknown'};
+}
+function selectedDeps(){ try{ return JSON.parse(document.getElementById('selectedDepartments').value||'[]'); }catch(e){ return []; } }
+const ALL_DEPARTMENTS={{ departments|tojson }};
+function renderIssues(issues, pick){
+  const box=document.getElementById('issueList'); box.innerHTML='';
+  issues=issues||[];
+  if(!issues.length && !pick){ box.style.display='none'; document.getElementById('selectedDepartments').value=''; return; }
+  box.style.display='block';
+  const title=document.createElement('div'); title.className='issue-title';
+  title.textContent= !issues.length ? 'Tick the department(s) this photo belongs to (tick more than one if the photo shows several problems):'
+                    : (issues.length>1 ? T[uiLang].issuesMulti : T[uiLang].issuesOne); box.appendChild(title);
+  const addRow=(name,dept,checked)=>{
+    const row=document.createElement('label'); row.className='issue-row';
+    const cb=document.createElement('input'); cb.type='checkbox'; cb.checked=checked; cb.value=dept;
+    cb.addEventListener('change',syncIssues);
+    const n=document.createElement('span'); n.textContent=name;      // textContent: AI text is never parsed as HTML
+    const d=document.createElement('span'); d.className='dept'; d.textContent=dept;
+    row.appendChild(cb); row.appendChild(n); row.appendChild(d); box.appendChild(row);
+  };
+  issues.forEach(it=>addRow(it.issue||it.department, it.department, true));
+  // The department list is shown ONLY when the analysis found nothing to go on; when the AI has
+  // detected the issue(s), the citizen just sees the detected issue(s) - no extra department list.
+  const rest=issues.length?[]:ALL_DEPARTMENTS;
+  if(rest.length){
+    const t2=document.createElement('div'); t2.className='issue-title'; t2.style.marginTop='8px';
+    t2.textContent= issues.length ? 'Also report this photo to another department:' : 'Departments:'; box.appendChild(t2);
+    rest.forEach(d=>addRow(d,d,false));
+  }
+  syncIssues();
+}
+function syncIssues(){
+  const deps=[...document.querySelectorAll('#issueList input[type=checkbox]:checked')].map(x=>x.value);
+  document.getElementById('selectedDepartments').value=JSON.stringify(deps);
+  document.getElementById('aiDepartment').value=deps[0]||'';
+  document.getElementById('detectedDepartment').value=deps.length?deps.join(' + '):'Select at least one department';
+  updateSubmitState(); checkDuplicateNow();
+}
+function showCivicResult(ok, dept, message, issues){
+  const st=document.getElementById('classificationStatus');
+  document.getElementById('civicOk').value= ok ? '1' : '0';
+  document.getElementById('aiDepartment').value= ok ? (dept||'') : '';
+  st.textContent=message; st.style.color= ok ? '' : '#ff6b6b';
+  document.getElementById('detectedDepartment').value= ok ? (dept||'Department will be decided from photo + complaint text') : 'Not a civic issue - please retake the photo';
+  if(ok) renderIssues(issues||[], true); else renderIssues([]);
+  setGuide(ok ? 'guideCivicOk' : 'guideNotCivic');
+  updateSubmitState();
+}
+
+// ---- On-device photo analysis (CLIP zero-shot) - used when the server's Claude vision check is unavailable ----
+// CLIP compares the photo with plain-English descriptions of each civic problem, so it can recognise
+// litter on a road or a broken road surface, which MobileNet's object labels cannot.
+const CLIP_ISSUES=[
+  ['a pothole, cracked or caved-in broken road surface','Roads & Infrastructure','Damaged road'],
+  ['garbage, plastic bottles and litter dumped on the ground','Sanitation','Dumped garbage'],
+  ['an overflowing garbage bin or heap of waste','Sanitation','Garbage heap'],
+  ['a blocked or overflowing drain with dirty sewage water','Sanitation','Blocked drain'],
+  ['a leaking or burst water pipe','Water Supply','Water leak'],
+  ['a broken street light or hanging electric wires','Electricity','Electrical fault'],
+  ['a fallen tree or obstruction blocking the road','Public Safety','Road hazard'],
+  ['stagnant dirty water where mosquitoes breed','Health & Medical','Stagnant water']
+];
+// departments the admin added: describe them to CLIP with the admin's own description
+{{ custom_departments|tojson }}.forEach(d=>{ if(d.description) CLIP_ISSUES.push(['a photo showing '+d.description, d.name, d.name]); });
+const CLIP_NOT_CIVIC=['a clean, undamaged road or street','a room inside a house','a selfie or a portrait of a person','food or a meal','a pet or animal','a product on a table','a screenshot of a phone or computer screen'];
+let clipPipe=null, clipLoading=null;
+async function getClip(){
+  if(clipPipe) return clipPipe;
+  if(!clipLoading) clipLoading=(async()=>{
+    const m=await import('https://cdn.jsdelivr.net/npm/@xenova/transformers@2.17.2');
+    m.env.allowLocalModels=false;
+    clipPipe=await m.pipeline('zero-shot-image-classification','Xenova/clip-vit-base-patch32');
+    return clipPipe;
+  })().catch(e=>{clipLoading=null; throw e;});
+  return clipLoading;
+}
+// returns {civic, issues:[{department,issue,confidence}]} or null when the model cannot run
+async function clipVerdict(blob){
+  if(!blob || !navigator.onLine) return null;
+  let url=null;
+  try{
+    const clf=await getClip();
+    url=URL.createObjectURL(blob);
+    const labels=CLIP_ISSUES.map(x=>x[0]).concat(CLIP_NOT_CIVIC);
+    const out=await clf(url,labels,{hypothesis_template:'This is a photo of {}.'});
+    const score={}; out.forEach(o=>score[o.label]=o.score);
+    let civicTotal=0; const found={};
+    CLIP_ISSUES.forEach(([lab,dept,name])=>{
+      const sc=score[lab]||0; civicTotal+=sc;
+      if(sc>=0.12){ const f=found[dept]; if(!f||sc>f.confidence) found[dept]={department:dept,issue:(f?f.issue+'; ':'')+name,confidence:sc}; }
+    });
+    const issues=Object.values(found).sort((a,b)=>b.confidence-a.confidence).slice(0,3);
+    return {civic: civicTotal>=0.5 && issues.length>0, issues};
+  }catch(e){ console.warn('On-device analysis unavailable:',e); return null; }
+  finally{ if(url) URL.revokeObjectURL(url); }
+}
+async function classifyCapturedImage(){
+  const img=document.getElementById('photoPreview');
+  document.getElementById('imageLabel').value=''; document.getElementById('civicOk').value=''; document.getElementById('aiDepartment').value='';
+  document.getElementById('classificationStatus').style.color='';
+  document.getElementById('classificationStatus').textContent=T[uiLang].aiChecking;
+  document.getElementById('detectedDepartment').value='Checking photo...';
+  updateSubmitState();
+
+  // 1) On-device MobileNet labels (works offline once the model is cached).
+  let label='', localDept='';
+  try{
+    if(!imageModel) imageModel=await mobilenet.load();
+    const preds=await imageModel.classify(img,10); label=preds.map(x=>x.className).join(', ');
+    localDept=visualDepartment(label);
+    document.getElementById('imageLabel').value=localDept ? (localDept+' | '+label) : label;
+  }catch(e){ document.getElementById('imageLabel').value='Camera image'; }
+
+  // 2) Server-side AI: is this a GENUINE civic issue, and which department?
+  if(navigator.onLine && capturedBlob){
+    try{
+      const fd=new FormData();
+      fd.append('image',capturedBlob,'camera_issue.jpg');
+      fd.append('image_label',document.getElementById('imageLabel').value);
+      fd.append('description',document.getElementById('description').value.trim());
+      const res=await fetch('{{url_for("analyze_image")}}',{method:'POST',body:fd,headers:{'Accept':'application/json'}});
+      const v=await res.json();
+      if(res.ok && v.ok){
+        if(v.source==='labels'){          // Claude vision is offline -> analyse the photo on this device instead
+          document.getElementById('classificationStatus').textContent='Analysing the photo on this device (first time downloads a small model)...';
+          const cv=await clipVerdict(capturedBlob);
+          if(cv){
+            if(cv.civic){
+              showCivicResult(true, cv.issues[0].department, 'On-device AI found: '+cv.issues.map(x=>x.issue+' ('+x.department+')').join(' + ')+'. Untick anything that is wrong or add a department below.', cv.issues);
+              document.getElementById('imageLabel').value=cv.issues[0].department+' | '+label;
+            }else{
+              showCivicResult(false,'','On-device AI did not see a civic problem (road damage, garbage, leak, street light...) in this photo. Please retake it closer to the problem.');
+            }
+            return;
+          }
+        }
+        if(v.is_civic){
+          const list=(v.issues&&v.issues.length)?v.issues:(v.department?[{department:v.department,issue:v.issue||v.department}]:[]);
+          const msg= list.length>1 ? ('AI found '+list.length+' civic issues in this photo: '+list.map(x=>x.department).join(', '))
+                                   : ('AI confirmed a genuine civic issue'+(v.issue?(' ('+v.issue+')'):'')+': '+(v.department||'department decided from text'));
+          showCivicResult(true, v.department, v.source==='labels' ? ('Basic check only (AI vision offline): '+(v.reason||'')) : (msg+(v.summary?(' - AI saw: '+v.summary):'')), list);
+          if(v.department) document.getElementById('imageLabel').value=v.department+' | '+(v.issue||label);
+        }else{
+          showCivicResult(false,'', v.reason||'This does not look like a genuine civic issue.');
+        }
+        return;
+      }
+    }catch(e){ /* fall through to the on-device check */ }
+  }
+
+  // 3) Offline / server unreachable: on-device check only. The server re-verifies the photo
+  //    when the complaint is uploaded and rejects it there if it is not an outdoor civic issue.
+  const cv2=await clipVerdict(capturedBlob);
+  if(cv2){
+    if(cv2.civic){ showCivicResult(true, cv2.issues[0].department, 'On-device AI found: '+cv2.issues.map(x=>x.issue+' ('+x.department+')').join(' + ')+' (will be re-verified when online)', cv2.issues); }
+    else{ showCivicResult(false,'','On-device AI did not see a civic problem in this photo. Please retake it closer to the problem.'); }
+    return;
+  }
+  const lv=localCivicVerdict(label);
+  if(lv.state==='reject'){
+    showCivicResult(false,'','This looks like an indoor / private photo (ceiling, room light, furniture or household item), not a public civic issue. Please capture the problem outdoors.');
+  }else if(lv.state==='ok'){
+    showCivicResult(true, lv.dept, 'AI detected visual issue type: '+lv.dept+' (will be re-verified when online)', [{department:lv.dept,issue:lv.dept}]);
+  }else{
+    showCivicResult(true,'','Photo captured. Offline, AI could not confirm it yet - it will be checked when the network returns and rejected if it is not an outdoor civic issue.');
+  }
+}
+function updateSubmitState(){
+  const okPhoto=document.getElementById('cameraCaptured').value==='1'&&['camera','upload'].includes(document.getElementById('imageSource').value);
+  const okGps=!!document.getElementById('lat').value&&!!document.getElementById('lng').value;
+  // A voice note recorded while offline stands in for typed/transcribed text
+  // until the network returns and the server can transcribe it.
+  const okText=true;   // description is optional - the AI describes the issue from the photo
+  const needSel=document.getElementById('issueList').style.display==='block';
+  const okCivic=document.getElementById('civicOk').value==='1' && (!needSel || selectedDeps().length>0);   // AI must confirm a genuine civic issue
+  document.getElementById('submitBtn').disabled=!(okPhoto&&okGps&&okText&&okCivic);
+  updateProgress();
+}
+document.getElementById('description').addEventListener('input',updateSubmitState);
+
+document.getElementById('complaintForm').addEventListener('submit',async function(e){
+  e.preventDefault();
+  if(document.getElementById('cameraCaptured').value!=='1'||!capturedBlob){alert('Issue photo is mandatory. Capture the issue using the camera.');return;}
+  if(document.getElementById('civicOk').value==='0'){alert('The AI did not find a genuine civic issue in this photo. Please retake it.');return;}
+  if(!document.getElementById('lat').value||!document.getElementById('lng').value){alert('Please allow automatic location detection.');return;}
+
+  const btn=document.getElementById('submitBtn');
+  const description=document.getElementById('description').value.trim();
+  const lat=parseFloat(document.getElementById('lat').value), lng=parseFloat(document.getElementById('lng').value);
+  const imageLabel=document.getElementById('imageLabel').value;
+  const guessedDept=currentDept();
+  const clientRef=document.getElementById('clientRef').value;
+  const voiceLang=document.getElementById('voiceLang').value;
+  const address=document.getElementById('address').value;
+  const imageHash=document.getElementById('imageHash').value;
+
+  // Final duplicate check right before sending - covers online AND offline,
+  // since it also checks the local IndexedDB queue.
+  const deptsToCheck=selectedDeps().length?selectedDeps():[guessedDept||null];
+  const dupHits=[];
+  for(const d of deptsToCheck){
+    const x=await spFindDuplicate(description, d, lat, lng, KNOWN_OPEN_COMPLAINTS, imageHash);
+    if(x) dupHits.push(x);
+  }
+  if(dupHits.length===deptsToCheck.length){        // every selected issue is already registered
+    const dup=dupHits[0];
+    document.getElementById('dupWarning').innerHTML=`<i class="fa fa-triangle-exclamation"></i> ${T[uiLang].duplicatePrefix} <code>${dup.id}</code> (${dup.status}).`;
+    document.getElementById('dupWarning').style.display='flex';
+    setGuide('guideDuplicate');
+    return; // not submitted again
+  }
+  // (if only SOME issues are duplicates the server skips those and files the rest)
+
+  btn.disabled=true;btn.innerHTML='<i class="fa fa-spinner fa-spin"></i> Submitting...';
+  setGuide('guideSubmitting');
+
+  // OFFLINE: save locally now; a background sync sends it to the server
+  // (which stores it in the MySQL database) the moment the network returns.
+  if(!navigator.onLine){
+    await spEnqueue({
+      client_ref: clientRef, description, address, lat, lng,
+      image_label: imageLabel, department_guess: guessedDept||null, voice_lang: voiceLang,
+      image_source: document.getElementById('imageSource').value||'camera', selected_departments: document.getElementById('selectedDepartments').value,
+      image_hash: imageHash, image: capturedBlob, audio: pendingOfflineAudio, created_at: Date.now()
+    });
+    setGuide('guideOffline');
+    alert(T[uiLang].offlineSaved);
+    closeComplaintModal();
+    btn.disabled=false;btn.innerHTML='<i class="fa fa-paper-plane"></i> Submit Complaint';
+    location.reload();
+    return;
+  }
+
+  const fd=new FormData(this);fd.delete('image');fd.append('image',capturedBlob,'camera_issue.jpg');
+  if(pendingOfflineAudio) fd.append('audio',pendingOfflineAudio,'complaint.webm');
+  try{
+    const res=await fetch(this.action,{method:'POST',body:fd,headers:{'Accept':'application/json'}});
+    const data=await res.json().catch(()=>({}));
+    if(res.status===409){ // duplicate, caught server-side
+      document.getElementById('dupWarning').innerHTML=`<i class="fa fa-triangle-exclamation"></i> ${data.message||T[uiLang].duplicatePrefix+' '+data.complaint_id}`;
+      document.getElementById('dupWarning').style.display='flex';
+      setGuide('guideDuplicate');
+      btn.disabled=false;btn.innerHTML='<i class="fa fa-paper-plane"></i> Submit Complaint';
+      return;
+    }
+    if(res.status===422 && data.code==='not_civic'){ // server-side AI says: not a genuine civic issue
+      showCivicResult(false,'',data.reason||data.message);
+      btn.disabled=true;btn.innerHTML='<i class="fa fa-paper-plane"></i> Submit Complaint';
+      return;
+    }
+    if(!res.ok) throw new Error(data.message||'submit failed');
+    // tell the citizen where EACH issue in the photo was routed (one complaint per department)
+    if(Array.isArray(data.complaints) && data.complaints.length){
+      alert(data.complaints.map(c=>c.complaint_id+' -> '+c.department+(c.worker_name?(' (assigned to '+c.worker_name+')'):' (waiting for a worker)')).join('\n')
+            +((data.duplicates&&data.duplicates.length)?('\nSkipped duplicate: '+data.duplicates.map(d=>d.department+' ('+d.complaint_id+')').join(', ')):''));
+    }
+    window.location.href='{{url_for("citizen_dashboard")}}';
+  }catch(err){
+    // Network dropped mid-submit (navigator.onLine can lag reality) - fall
+    // back to the offline queue instead of losing the complaint.
+    await spEnqueue({
+      client_ref: clientRef, description, address, lat, lng,
+      image_label: imageLabel, department_guess: guessedDept||null, voice_lang: voiceLang,
+      image_source: document.getElementById('imageSource').value||'camera', selected_departments: document.getElementById('selectedDepartments').value,
+      image_hash: imageHash, image: capturedBlob, audio: pendingOfflineAudio, created_at: Date.now()
+    });
+    setGuide('guideOffline');
+    alert(T[uiLang].offlineSaved);
+    closeComplaintModal();
+    btn.disabled=false;btn.innerHTML='<i class="fa fa-paper-plane"></i> Submit Complaint';
+    location.reload();
+  }
+});
+window.addEventListener('beforeunload',()=>{stopCamera();if('speechSynthesis'in window)speechSynthesis.cancel();});
+</script>
+{% endblock %}

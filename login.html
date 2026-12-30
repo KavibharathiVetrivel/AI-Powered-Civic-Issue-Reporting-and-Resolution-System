@@ -1,0 +1,71 @@
+{% extends 'base.html' %}{% block title %}Login{% endblock %}
+{% block head %}
+<style>
+/* Login page only - scoped, does not affect other pages */
+body{background:#0d1f2d}
+.lg-wrap{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:1.5rem;background:#0d1f2d;font-family:system-ui,-apple-system,"Segoe UI",Roboto,"DejaVu Sans",Arial,sans-serif}
+.lg-card{width:100%;max-width:380px;background:#16263a;border:1px solid #253d52;border-radius:16px;padding:1.8rem 1.9rem 1.3rem;box-shadow:0 10px 40px rgba(0,0,0,.35)}
+.lg-logo{width:42px;height:42px;border-radius:50%;background:#00c896;color:#0d1f2d;display:flex;align-items:center;justify-content:center;font-size:1.15rem;margin:0 auto .8rem}
+.lg-title{text-align:center;font-size:1.15rem;font-weight:800;color:#fff;letter-spacing:.2px}
+.lg-sub{text-align:center;font-size:.68rem;color:#e6eef5;margin:.35rem 0 1.5rem}
+.lg-label{display:block;font-size:.68rem;font-weight:700;color:#fff;margin-bottom:.4rem}
+.lg-roles{display:grid;grid-template-columns:repeat(3,1fr);gap:.55rem;margin-bottom:1rem}
+.lg-role{background:#1e3347;border:1px solid #2d4a63;border-radius:8px;color:#fff;height:52px;padding:0;font-family:inherit;font-size:.68rem;font-weight:700;cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.25rem;transition:all .2s}
+.lg-role .ic{color:#00c896;font-size:1rem;line-height:1}
+.lg-role:hover{border-color:#00c896}
+.lg-role.active{background:#0f4a42;border-color:#00c896;box-shadow:0 0 0 1px #00c896 inset}
+.lg-field{margin-bottom:.9rem}
+.lg-input{width:100%;height:30px;background:#0d1f2d;border:1px solid #253d52;border-radius:8px;color:#fff;padding:0 .7rem;font-family:inherit;font-size:.8rem;outline:none;transition:border-color .2s,box-shadow .2s}
+.lg-input:focus{border-color:#00c896;box-shadow:0 0 0 3px rgba(0,200,150,.15)}
+.lg-input:-webkit-autofill{-webkit-box-shadow:0 0 0 30px #0d1f2d inset;-webkit-text-fill-color:#fff}
+.lg-btn{width:100%;height:30px;margin-top:.2rem;background:#00c896;color:#0d1f2d;border:none;border-radius:8px;font-family:inherit;font-size:.78rem;font-weight:800;cursor:pointer;transition:all .2s}
+.lg-btn:hover{background:#00d9a4;box-shadow:0 4px 16px rgba(0,200,150,.3)}
+.lg-foot{text-align:center;margin-top:1rem;font-size:.68rem}
+.lg-foot a.lg-link{color:#00c896;text-decoration:none}
+.lg-foot a.lg-link:hover{text-decoration:underline}
+.lg-demo{color:#8ba3b8;margin-top:.6rem}
+.lg-demo strong{color:#00c896}
+.lg-back{display:inline-block;margin-top:.4rem;background:transparent;border:1px solid #2d4a63;color:#fff;border-radius:6px;padding:.15rem .7rem;font-size:.65rem;text-decoration:none}
+.lg-back:hover{border-color:#00c896;color:#00c896}
+.lg-hide{display:none}
+</style>
+{% endblock %}
+{% block body %}
+<div class="lg-wrap"><div class="lg-card">
+  <div class="lg-logo">&#10047;</div>
+  <div class="lg-title">Welcome Back</div>
+  <div class="lg-sub">Smart Panchayat Complaint System</div>
+
+  <form method="POST">
+    <span class="lg-label">Login as</span>
+    <div class="lg-roles" id="lgRoles">
+      <button type="button" class="lg-role active" data-role="citizen"><span class="ic">&#9786;</span>Citizen</button>
+      <button type="button" class="lg-role" data-role="worker"><span class="ic">&#9874;</span>Worker</button>
+      <button type="button" class="lg-role" data-role="admin"><span class="ic">&#9733;</span>Admin</button>
+    </div>
+    <input type="hidden" name="role" id="lgRole" value="citizen">
+
+    <div class="lg-field"><label class="lg-label">Username</label><input class="lg-input" name="username" required autocomplete="username"></div>
+    <div class="lg-field"><label class="lg-label">Password</label><input class="lg-input" type="password" name="password" required autocomplete="current-password"></div>
+    <button class="lg-btn" type="submit">Sign In</button>
+  </form>
+
+  <div class="lg-foot">
+    <a class="lg-link" id="lgReg" href="{{url_for('register')}}">New citizen? Register here</a>
+    <div class="lg-demo lg-hide" id="lgDemo">Admin demo: <strong>admin</strong> / <strong>admin123</strong></div>
+    <div><a href="{{url_for('index')}}" class="lg-back">Back</a></div>
+  </div>
+</div></div>
+<script>
+(function(){
+  var btns=document.querySelectorAll('.lg-role'),role=document.getElementById('lgRole'),
+      reg=document.getElementById('lgReg'),demo=document.getElementById('lgDemo');
+  btns.forEach(function(b){b.addEventListener('click',function(){
+    btns.forEach(function(x){x.classList.remove('active')});
+    b.classList.add('active'); role.value=b.dataset.role;
+    reg.classList.toggle('lg-hide',b.dataset.role!=='citizen');
+    demo.classList.toggle('lg-hide',b.dataset.role!=='admin');
+  })});
+})();
+</script>
+{% endblock %}

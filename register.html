@@ -1,0 +1,7 @@
+{% extends 'base.html' %}{% block title %}Citizen Registration{% endblock %}{% block body %}
+<div class="login-wrap"><div class="login-card" style="max-width:560px"><div class="login-logo"><i class="fa fa-user"></i></div><div class="login-title">Citizen Registration</div><div class="login-sub">Create your account using your basic details</div>
+<form method="POST">
+{% for n,l,t in [('name','Full Name','text'),('email','Email','email'),('phone','Phone Number','text'),('address','Address','text'),('username','Username','text'),('password','Password','password')] %}
+<div class="form-group"><label class="form-label">{{l}}</label><input class="form-control" name="{{n}}" type="{{t}}" required></div>{% endfor %}
+<button class="btn btn-primary btn-full">Create Citizen Account</button></form>
+<div style="text-align:center;margin-top:1rem"><a href="{{url_for('login')}}">Already registered? Login</a></div></div></div>{% endblock %}
